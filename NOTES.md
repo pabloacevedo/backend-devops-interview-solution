@@ -6,7 +6,8 @@ deep on both rather than touching production-readiness shallowly (see "What I
 didn't do").
 
 An AI agent (Claude) was used throughout — pairing on diagnosis, edits, and
-measurement. Everything below was verified by running it against the seeded
+measurement. See [`TRANSCRIPT.md`](TRANSCRIPT.md) for the session record.
+Everything below was verified by running it against the seeded
 100k-post / 500k-comment dataset.
 
 ---
