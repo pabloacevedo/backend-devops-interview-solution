@@ -4,25 +4,48 @@ A small content service: users, posts, comments, tags. Django + Ninja + Postgres
 
 ## Running it locally
 
-Prereqs:
+### With Docker (recommended)
 
-- [mise](https://mise.jdx.dev/) — manages the Python toolchain and uv.
-- A running PostgreSQL 16 instance on `localhost:5432` with a database called `backend_devops_interview` accessible to `postgres`/`postgres`. (Local install, `brew install postgresql@16`, host-mode docker, whatever you have.)
+Only prerequisite: **Docker** (with the Compose plugin). No local Postgres,
+Python, or mise required.
 
-Steps:
+```sh
+cp .env.example .env
+docker compose up -d                              # Postgres + migrations + server
+docker compose exec web python manage.py seed     # ~100k posts, ~500k comments; a few minutes
+```
+
+That's it — the app is at <http://localhost:8000> and API docs at
+<http://localhost:8000/api/docs>.
+
+Postgres is exposed on `localhost:5432` by default; if that port is taken, set
+`POSTGRES_HOST_PORT` in `.env`. All config (DB creds, `DEBUG`, `SECRET_KEY`,
+`ALLOWED_HOSTS`) is read from the environment — see `.env.example`.
+
+Handy:
+
+```sh
+docker compose logs -f web            # tail the server
+docker compose exec web sh            # shell into the app container
+docker compose down                   # stop (add -v to also drop the DB volume)
+```
+
+### Without Docker (mise + uv)
+
+Prereqs: [mise](https://mise.jdx.dev/) and a PostgreSQL 16 on `localhost:5432`
+with a database `backend_devops_interview` for `postgres`/`postgres`.
 
 ```sh
 mise install
 uv sync
-createdb backend_devops_interview        # or however you create it
-uv run python manage.py migrate
-uv run python manage.py seed
-uv run python manage.py runserver
+createdb backend_devops_interview
+POSTGRES_HOST=localhost uv run python manage.py migrate
+POSTGRES_HOST=localhost uv run python manage.py seed
+POSTGRES_HOST=localhost uv run python manage.py runserver
 ```
 
-API docs at <http://localhost:8000/api/docs>.
-
-Seeding writes ~100k posts and ~500k comments. Expect a few minutes.
+(`POSTGRES_HOST` defaults to `db` for Docker; override it to `localhost` when
+running against a host Postgres.)
 
 ## What the API does
 

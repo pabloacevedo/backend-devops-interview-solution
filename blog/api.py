@@ -1,6 +1,8 @@
-from django.db.models import Q
+from django.contrib.postgres.search import SearchQuery, SearchVector
+from django.db.models import F
 from django.shortcuts import get_object_or_404
 from ninja import Router
+from ninja.pagination import paginate
 
 from blog.models import Comment, Post, Tag, User
 from blog.schemas import (
@@ -15,74 +17,77 @@ from blog.schemas import (
 
 router = Router()
 
-
-def _serialize_author(user: User) -> dict:
-    return {
-        "id": user.id,
-        "username": user.username,
-        "display_name": user.display_name,
-    }
+# Must match the SearchVector in the GinIndex on Post so the @@ query hits the
+# index instead of recomputing to_tsvector per row.
+_SEARCH_VECTOR = SearchVector("title", "body", config="english")
 
 
-def _serialize_tag(tag: Tag) -> dict:
-    return {"id": tag.id, "name": tag.name, "slug": tag.slug}
-
-
-def _serialize_post_list(post: Post) -> dict:
-    return {
-        "id": post.id,
-        "title": post.title,
-        "author": _serialize_author(post.author),
-        "tags": [_serialize_tag(t) for t in post.tags.all()],
-        "view_count": post.view_count,
-        "created_at": post.created_at,
-    }
+# select_related pulls the author in the same query (kills the per-post author
+# lookup); prefetch_related fetches all tags in one extra query instead of one
+# per post. Together they turn an O(n) query storm into a small constant.
+# Returning the QuerySet (not a materialized list) lets @paginate push LIMIT/OFFSET
+# down to Postgres, so we read one page instead of every published post.
+_POST_LIST_QS = Post.objects.select_related("author").prefetch_related("tags")
 
 
 @router.get("/posts", response=list[PostListOut])
+@paginate
 def list_posts(request):
-    posts = Post.objects.filter(is_published=True).order_by("-created_at")
-    return [_serialize_post_list(p) for p in posts]
+    return _POST_LIST_QS.filter(is_published=True).order_by("-created_at")
 
 
 @router.get("/posts/search", response=list[PostListOut])
+@paginate
 def search_posts(request, q: str):
-    posts = Post.objects.filter(
-        Q(title__icontains=q) | Q(body__icontains=q),
-        is_published=True,
-    ).order_by("-created_at")
-    return [_serialize_post_list(p) for p in posts]
+    # Postgres full-text search. Annotating with the same SearchVector expression
+    # that backs the GIN index lets the @@ match use that index, so a rare term no
+    # longer forces a seq scan over every post (ILIKE '%q%' couldn't be indexed).
+    query = SearchQuery(q, config="english")
+    return (
+        _POST_LIST_QS.filter(is_published=True)
+        .annotate(search=_SEARCH_VECTOR)
+        .filter(search=query)
+        .order_by("-created_at")
+    )
 
 
 @router.get("/posts/by-tag/{slug}", response=list[PostListOut])
+@paginate
 def posts_by_tag(request, slug: str):
     tag = get_object_or_404(Tag, slug=slug)
-    posts = tag.posts.filter(is_published=True).order_by("-created_at")
-    return [_serialize_post_list(p) for p in posts]
+    return _POST_LIST_QS.filter(tags=tag, is_published=True).order_by("-created_at")
 
 
 @router.get("/posts/{post_id}", response=PostDetailOut)
 def get_post(request, post_id: int):
-    post = get_object_or_404(Post, id=post_id)
+    post = get_object_or_404(
+        Post.objects.select_related("author").prefetch_related("tags"), id=post_id
+    )
+    # Increment atomically in the DB instead of read-modify-write from Python.
+    # A targeted UPDATE avoids rewriting every column and, unlike post.save(),
+    # doesn't fire the auto_now bump to updated_at (a read shouldn't touch it).
+    # Mirror the increment locally so the response shows the new count.
+    Post.objects.filter(id=post.id).update(view_count=F("view_count") + 1)
     post.view_count += 1
-    post.save()
 
-    comments = [
-        {
-            "id": c.id,
-            "author": _serialize_author(c.author),
-            "body": c.body,
-            "created_at": c.created_at,
-        }
-        for c in post.comments.order_by("created_at")
-    ]
+    comments = list(
+        post.comments.select_related("author").order_by("created_at")
+    )
     return {
         "id": post.id,
         "title": post.title,
         "body": post.body,
-        "author": _serialize_author(post.author),
-        "tags": [_serialize_tag(t) for t in post.tags.all()],
-        "comments": comments,
+        "author": post.author,
+        "tags": list(post.tags.all()),
+        "comments": [
+            {
+                "id": c.id,
+                "author": c.author,
+                "body": c.body,
+                "created_at": c.created_at,
+            }
+            for c in comments
+        ],
         "view_count": post.view_count,
         "created_at": post.created_at,
         "updated_at": post.updated_at,
