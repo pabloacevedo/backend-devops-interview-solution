@@ -129,8 +129,3 @@ updated the one smoke test that asserted the old flat-list shape.
 - `.env` added to `.gitignore` and removed from the index; `.env.example` kept.
 - Commit message intentionally omits any AI-tool attribution (a personal
   convention); this file is the AI-usage disclosure the README asks for.
-
----
-
-*If a verbatim chat log is required in addition to this session record, it can be
-exported from the Claude Code client and appended below.*
