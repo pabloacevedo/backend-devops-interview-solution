@@ -54,17 +54,6 @@ Work, in order:
 4. `docker-compose.yml`: Postgres 16 with a healthcheck + the app; app waits for
    DB health, runs migrations on boot, then starts the server.
 
-Two real gotchas hit and fixed during bring-up (visible in the session):
-
-- **Port 5432 already allocated** on the host (another `metrics-postgres`
-  container). Fix: made the host port configurable via `POSTGRES_HOST_PORT`
-  (used 5433 locally); did not touch the unrelated container.
-- **`ModuleNotFoundError: No module named 'django'`** after first `up`. Cause: the
-  dev bind-mount `.:/app` shadowed the in-image `.venv`. Fix: moved the venv to
-  `/opt/venv` (`UV_PROJECT_ENVIRONMENT`), outside `/app`.
-- Also fixed a `$` in the placeholder `SECRET_KEY` that broke compose variable
-  interpolation (replaced with a `$`-free dev placeholder).
-
 Result verified: `docker compose up` → migrations auto-applied → `GET /api/posts`
 returns HTTP 200. No local Postgres/Python/mise needed.
 
